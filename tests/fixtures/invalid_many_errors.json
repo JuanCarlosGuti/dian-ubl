@@ -1,0 +1,51 @@
+{
+  "series": "SETPX",
+  "number": "99A0001",
+  "issue_date": "2018-12-31",
+  "issue_time": "10:30:00-05:00",
+  "environment": "test",
+  "currency": "USD",
+  "supplier": {
+    "identification": { "kind": "nit", "number": "900373115", "check_digit": 9 },
+    "name": "COMERCIALIZADORA ANDINA SAS",
+    "trade_name": null,
+    "address": {
+      "line": "CALLE 100 # 7-33",
+      "city_code": "11001",
+      "city_name": "Bogota D.C.",
+      "department_code": "11",
+      "department_name": "Bogota D.C.",
+      "country_code": "CO"
+    },
+    "email": null,
+    "phone": null
+  },
+  "customer": {
+    "identification": { "kind": "citizen_id", "number": "1020304050", "check_digit": null },
+    "name": "   ",
+    "trade_name": null,
+    "address": {
+      "line": "CARRERA 54 # 72-80",
+      "city_code": "08001",
+      "city_name": "Barranquilla",
+      "department_code": "08",
+      "department_name": "Atlantico",
+      "country_code": "CO"
+    },
+    "email": null,
+    "phone": null
+  },
+  "payment_means": { "code": "1", "method_code": "10", "due_date": null },
+  "notes": [],
+  "lines": [
+    {
+      "description": "",
+      "item_code": null,
+      "quantity": "0",
+      "unit_code": "",
+      "unit_price": "-100.00",
+      "allowance": "0.00",
+      "tax": { "kind": "iva", "rate": "7" }
+    }
+  ]
+}

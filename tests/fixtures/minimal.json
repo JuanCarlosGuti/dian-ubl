@@ -1,0 +1,51 @@
+{
+  "series": "SETP",
+  "number": "990000001",
+  "issue_date": "2026-03-15",
+  "issue_time": "10:30:00-05:00",
+  "environment": "test",
+  "currency": "COP",
+  "supplier": {
+    "identification": { "kind": "nit", "number": "900373115", "check_digit": 3 },
+    "name": "COMERCIALIZADORA ANDINA SAS",
+    "trade_name": "Andina",
+    "address": {
+      "line": "CALLE 100 # 7-33 OFICINA 401",
+      "city_code": "11001",
+      "city_name": "Bogota D.C.",
+      "department_code": "11",
+      "department_name": "Bogota D.C.",
+      "country_code": "CO"
+    },
+    "email": "facturacion@ejemplo.invalid",
+    "phone": "6011234567"
+  },
+  "customer": {
+    "identification": { "kind": "nit", "number": "800197268", "check_digit": 4 },
+    "name": "DISTRIBUIDORA DEL CARIBE SAS",
+    "trade_name": null,
+    "address": {
+      "line": "CARRERA 54 # 72-80",
+      "city_code": "08001",
+      "city_name": "Barranquilla",
+      "department_code": "08",
+      "department_name": "Atlantico",
+      "country_code": "CO"
+    },
+    "email": null,
+    "phone": null
+  },
+  "payment_means": { "code": "1", "method_code": "10", "due_date": null },
+  "notes": [],
+  "lines": [
+    {
+      "description": "Servicio de consultoria",
+      "item_code": "SRV-001",
+      "quantity": "10",
+      "unit_code": "94",
+      "unit_price": "1000.00",
+      "allowance": "0.00",
+      "tax": { "kind": "iva", "rate": "19" }
+    }
+  ]
+}

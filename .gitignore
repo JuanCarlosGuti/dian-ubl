@@ -1,0 +1,29 @@
+# Rust build artefacts
+/target/
+**/*.rs.bk
+*.pdb
+
+# Cargo lockfile is committed on purpose: this crate ships a binary and we want
+# byte-reproducible builds. Do not add Cargo.lock here.
+
+# Coverage / profiling
+*.profraw
+*.profdata
+/lcov.info
+/coverage/
+
+# Proptest keeps a regression corpus; those files ARE committed so a shrunk
+# counterexample survives CI. Only the transient failure log is ignored.
+proptest-regressions/*.txt.tmp
+
+# Secrets: the DIAN technical key must never be committed.
+*.key
+technical-key*
+.env
+.env.*
+
+# Editor / OS noise
+.vscode/
+.idea/
+*.swp
+.DS_Store

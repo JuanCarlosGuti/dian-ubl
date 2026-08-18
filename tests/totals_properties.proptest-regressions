@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4b42dce83e308fc302727e126a018b7bf0ae76eae25bded1926786f80160be45 # shrinks to specs = [LineSpec { price_minor: 1, quantity: 1, allowance_permille: 0, rate_percent: None }]
+cc 671925f1ff1b9522cac1d669bafeb2ca16e88c6ab318128e35cb251c0376a402 # shrinks to specs = [LineSpec { price_minor: 1, quantity: 1, allowance_permille: 0, rate_percent: None }]

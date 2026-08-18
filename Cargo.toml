@@ -1,0 +1,73 @@
+[package]
+name = "dian-ubl"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Build and validate Colombian DIAN electronic invoices (UBL 2.1)"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["dian", "ubl", "invoice", "colombia", "e-invoicing"]
+categories = ["finance", "encoding", "command-line-utilities"]
+publish = false
+
+[lib]
+name = "dian_ubl"
+path = "src/lib.rs"
+
+[[bin]]
+name = "dian-ubl"
+path = "src/main.rs"
+
+[features]
+default = []
+# Tests that need a container runtime (XSD validation against an external image).
+# Off by default so `cargo test` is green on a machine without a Docker daemon.
+docker-tests = []
+
+[dependencies]
+clap = { version = "4.6.6", features = ["derive"] }
+quick-xml = { version = "0.41.0", features = ["serialize"] }
+rust_decimal = { version = "1.42.1", default-features = false, features = [
+    "std",
+    "serde",
+    "serde-with-str",
+] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.11.0"
+thiserror = "2.0.20"
+time = { version = "0.3.55", features = [
+    "macros",
+    "formatting",
+    "parsing",
+    "serde",
+    "serde-well-known",
+] }
+
+[dev-dependencies]
+assert_cmd = "2.2.2"
+predicates = "3.1.4"
+proptest = "1.11.0"
+tempfile = "3.27.0"
+
+# Tests under `tests/docker/` are NOT auto-discovered by cargo (only `tests/*.rs`
+# is). They are declared explicitly so that `cargo test --features docker-tests`
+# picks them up, while a plain `cargo test` compiles them to an empty harness
+# because of the crate-level `#![cfg(feature = "docker-tests")]`.
+[[test]]
+name = "docker_xsd"
+path = "tests/docker/xsd_validation.rs"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+float_arithmetic = "deny"
+cast_possible_truncation = "warn"
+cast_precision_loss = "deny"
+unwrap_used = "warn"

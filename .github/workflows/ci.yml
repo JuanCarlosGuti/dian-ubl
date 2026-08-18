@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # El MSRV va declarado en Cargo.toml (rust-version). Aqui se fija exacto
+      # para que CI no derive con cada release de Rust.
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          components: rustfmt, clippy
+      - name: Show toolchain
+        run: cargo --version && rustc --version
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests (sin Docker, perfil por defecto)
+        run: cargo test --locked --all-targets
+      - name: Docs
+        run: cargo doc --no-deps --locked
