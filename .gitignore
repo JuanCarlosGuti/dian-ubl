@@ -27,3 +27,6 @@ technical-key*
 .idea/
 *.swp
 .DS_Store
+
+target/
+resultado.txt
