@@ -4,8 +4,8 @@
   <cbc:CustomizationID>10</cbc:CustomizationID>
   <cbc:ProfileID>DIAN 2.1: Nota Credito de Factura Electronica de Venta</cbc:ProfileID>
   <cbc:ProfileExecutionID>2</cbc:ProfileExecutionID>
-  <cbc:ID>NC990000001</cbc:ID>
-  <cbc:UUID schemeID="2" schemeName="CUFE-SHA384">d97baa5964b9036a95c62200dd7fae455e8ae0839aa8a5536521e2546b594dae9323e33158472d312cf7eeb95f3dfc1c</cbc:UUID>
+  <cbc:ID>NC990000002</cbc:ID>
+  <cbc:UUID schemeID="2" schemeName="CUDE-SHA384">39c17adb51a549ac41e2902c9557aa647dc09dd8c795803a808e468e14507a634adf14c6299cd1d1a54c8b2eab38ce37</cbc:UUID>
   <cbc:IssueDate>2026-03-15</cbc:IssueDate>
   <cbc:IssueTime>10:30:00-05:00</cbc:IssueTime>
   <cbc:CreditNoteTypeCode>22</cbc:CreditNoteTypeCode>

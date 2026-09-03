@@ -605,6 +605,18 @@ Configuración, solo por entorno:
 | `DIAN_UBL_HTTP_ADDR` | `127.0.0.1:8088` | Dirección de escucha. Loopback a propósito: exponerlo tiene que ser un acto deliberado |
 | `DIAN_TECHNICAL_KEY` | — | Clave técnica DIAN, para el CUFE de una factura. Sin ella el CUFE solo se revisa de forma, y `GET /salud` lo declara |
 | `DIAN_SOFTWARE_PIN` | — | PIN del software registrado, para el CUDE de una nota crédito. Secreto **distinto** de la clave técnica |
+
+La CLI lee las mismas dos variables, y acepta `--technical-key-file` y
+`--software-pin-file`. **`validate` y el servicio HTTP dan la misma respuesta sobre
+el mismo documento** — ver `DECISIONES.md`, decisión 10.
+
+Para saber qué código *debería* llevar un documento, sin tener que leerlo de un
+mensaje de error:
+
+```bash
+dian-ubl code --input factura.xml        # imprime su CUFE
+dian-ubl code --input nota-credito.xml   # imprime su CUDE
+```
 | `DIAN_UBL_HTTP_BODY_LIMIT` | `16777216` | Máximo del cuerpo, en bytes |
 
 ### Rutas

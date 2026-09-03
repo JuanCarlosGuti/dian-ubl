@@ -388,8 +388,71 @@ async fn el_estado_del_servicio_nunca_imprime_la_clave() {
 /// El servicio con clave técnica y PIN: verifica CUFE y CUDE.
 fn servicio_completo() -> axum::Router {
     let clave = TechnicalKey::new(common::TEST_TECHNICAL_KEY).expect("clave válida");
-    let pin = SoftwarePin::new("TEST-SOFTWARE-PIN-NOT-A-REAL-DIAN-PIN").expect("PIN válido");
+    let pin = SoftwarePin::new(common::TEST_SOFTWARE_PIN).expect("PIN válido");
     enrutador(EstadoServicio::con_clave(clave).con_pin(pin))
+}
+
+#[tokio::test]
+async fn una_nota_credito_valida_pasa_tambien_con_el_pin_puesto() {
+    // Este test es el que faltaba, y su ausencia es la razón por la que un fixture
+    // con el CUDE equivocado pasó desapercibido: sin PIN el servicio no puede
+    // recalcular el código, así que un documento mal construido se veía verde.
+    // Con el PIN, el fixture tiene que sostenerse contra su propio CUDE.
+    for fixture in ["credit_note_type20.xml", "credit_note_type22.xml"] {
+        let (estado, _, cuerpo) = pedir(
+            servicio_completo(),
+            post_json(
+                "/validar-factura",
+                json!({ "xml": common::read_fixture(fixture) }),
+            ),
+        )
+        .await;
+
+        assert_eq!(estado, StatusCode::OK);
+        assert_eq!(
+            cuerpo["esValido"],
+            json!(true),
+            "{fixture} con PIN: {}",
+            cuerpo["errores"]
+        );
+    }
+}
+
+#[tokio::test]
+async fn con_pin_el_servicio_devuelve_el_cude_del_documento() {
+    let (_, _, cuerpo) = pedir(
+        servicio_completo(),
+        post_json(
+            "/validar-factura",
+            json!({ "xml": common::read_fixture("credit_note_type20.xml") }),
+        ),
+    )
+    .await;
+    assert_eq!(cuerpo["cufe"], json!(common::CREDIT_NOTE_20_CUDE));
+}
+
+#[tokio::test]
+async fn con_pin_una_nota_credito_con_cude_ajeno_se_rechaza() {
+    // El caso exacto que se estaba escondiendo: una nota crédito que lleva el CUFE
+    // de la factura referenciada en vez de su propio CUDE.
+    let xml = common::read_fixture("credit_note_type20.xml")
+        .replace(common::CREDIT_NOTE_20_CUDE, common::MINIMAL_CUFE);
+
+    let (estado, _, cuerpo) = pedir(
+        servicio_completo(),
+        post_json("/validar-factura", json!({ "xml": xml })),
+    )
+    .await;
+
+    assert_eq!(estado, StatusCode::OK);
+    assert_eq!(cuerpo["esValido"], json!(false));
+    let codigos: Vec<&str> = cuerpo["errores"]
+        .as_array()
+        .expect("errores es lista")
+        .iter()
+        .filter_map(|e| e["codigo"].as_str())
+        .collect();
+    assert!(codigos.contains(&"E-CUFE-001"), "llegaron: {codigos:?}");
 }
 
 #[tokio::test]
@@ -495,9 +558,11 @@ async fn salud_publica_los_documentos_aceptados() {
 
 #[tokio::test]
 async fn el_estado_del_servicio_nunca_imprime_el_pin() {
-    const PIN: &str = "TEST-SOFTWARE-PIN-NOT-A-REAL-DIAN-PIN";
     let clave = TechnicalKey::new(common::TEST_TECHNICAL_KEY).expect("clave válida");
-    let pin = SoftwarePin::new(PIN).expect("PIN válido");
+    let pin = SoftwarePin::new(common::TEST_SOFTWARE_PIN).expect("PIN válido");
     let impreso = format!("{:?}", EstadoServicio::con_clave(clave).con_pin(pin));
-    assert!(!impreso.contains(PIN), "el Debug filtró el PIN: {impreso}");
+    assert!(
+        !impreso.contains(common::TEST_SOFTWARE_PIN),
+        "el Debug filtró el PIN: {impreso}"
+    );
 }

@@ -3,7 +3,7 @@
 //! Una nota crédito comparte con la factura las partes, los totales y los
 //! impuestos, y se diferencia en cuatro cosas que esta suite vigila: el elemento
 //! raíz, el nombre de la línea y de la cantidad, las reglas `E-CN-*` que no
-//! existen para una factura, y el código único, que se construye con el PIN del
+//! existen para una factura, y el código único, que se construye con el common::TEST_SOFTWARE_PIN del
 //! software y no con la clave técnica.
 //!
 //! Los fixtures se derivan del golden de la factura a propósito: si el golden
@@ -16,8 +16,6 @@ use dian_ubl::cufe::{SoftwarePin, TechnicalKey, cude_input_string, cufe_input_st
 use dian_ubl::model::DocumentKind;
 use dian_ubl::validate::{ValidationCode, validate_xml, validate_xml_with};
 use dian_ubl::xml::{read_document, read_invoice};
-
-const PIN: &str = "TEST-SOFTWARE-PIN-NOT-A-REAL-DIAN-PIN";
 
 fn tipo20() -> String {
     common::read_fixture("credit_note_type20.xml")
@@ -285,7 +283,7 @@ fn una_nota_credito_con_totales_que_no_cuadran_reporta_e_total() {
 }
 
 // ---------------------------------------------------------------------------
-// CUDE: el PIN, no la clave técnica
+// CUDE: el common::TEST_SOFTWARE_PIN, no la clave técnica
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -296,23 +294,89 @@ fn el_cude_y_el_cufe_solo_difieren_en_el_secreto() {
     let totals = parsed.invoice.totals().expect("los totales se calculan");
 
     let key = TechnicalKey::new(common::TEST_TECHNICAL_KEY).expect("clave válida");
-    let pin = SoftwarePin::new(PIN).expect("PIN válido");
+    let pin =
+        SoftwarePin::new(common::TEST_SOFTWARE_PIN).expect("common::TEST_SOFTWARE_PIN válido");
 
     let con_clave = cufe_input_string(&parsed.invoice, &totals, &key).expect("cadena CUFE");
     let con_pin = cude_input_string(&parsed.invoice, &totals, &pin).expect("cadena CUDE");
 
     assert_eq!(
-        con_clave.replace(common::TEST_TECHNICAL_KEY, PIN),
+        con_clave.replace(common::TEST_TECHNICAL_KEY, common::TEST_SOFTWARE_PIN),
         con_pin,
-        "el CUDE debe ser el CUFE con la clave técnica sustituida por el PIN"
+        "el CUDE debe ser el CUFE con la clave técnica sustituida por el common::TEST_SOFTWARE_PIN"
     );
 }
 
 #[test]
-fn sin_pin_el_cude_solo_se_revisa_de_forma() {
-    // El documento trae un CUDE bien formado pero que no corresponde a su
-    // contenido. Sin PIN no hay con qué recalcularlo, así que no se reporta.
-    let report = validate_xml_with(&tipo20(), None, None);
+fn el_fixture_lleva_su_propio_cude_no_el_cufe_de_la_factura() {
+    // Esta es la regresión que motivó el arreglo: los dos fixtures llevaban en su
+    // `cbc:UUID` de raíz el CUFE de `minimal.xml`, es decir el código de la factura
+    // referenciada, no el suyo. Con el PIN el servicio lo reportaba; sin él, no, y
+    // la suite pasaba en verde sobre un documento mal construido.
+    let pin = SoftwarePin::new(common::TEST_SOFTWARE_PIN).expect("PIN válido");
+
+    for (fixture, cude) in [
+        ("credit_note_type20.xml", common::CREDIT_NOTE_20_CUDE),
+        ("credit_note_type22.xml", common::CREDIT_NOTE_22_CUDE),
+    ] {
+        let xml = common::read_fixture(fixture);
+        assert!(
+            xml.contains(cude),
+            "{fixture} no lleva su CUDE `{cude}` en la raíz"
+        );
+        assert!(
+            !xml.contains(&format!(
+                "schemeID=\"2\" schemeName=\"CUFE-SHA384\">{}",
+                common::MINIMAL_CUFE
+            )),
+            "{fixture} sigue llevando el CUFE de la factura como si fuera su código"
+        );
+        let report = validate_xml_with(&xml, None, Some(&pin));
+        assert!(
+            report.is_valid(),
+            "{fixture} debería ser válido con su propio CUDE; llegó {:?}",
+            report.codes()
+        );
+    }
+}
+
+#[test]
+fn los_dos_fixtures_tienen_cude_distinto() {
+    // Comparten todo salvo el `cbc:ID`. Que sus CUDE difieran demuestra que el
+    // identificador participa en el digest; si alguien lo sacara de la fórmula,
+    // este test lo vería.
+    assert_ne!(common::CREDIT_NOTE_20_CUDE, common::CREDIT_NOTE_22_CUDE);
+}
+
+#[test]
+fn el_tipo_de_nota_no_entra_en_el_cude() {
+    // Propiedad de la fórmula de la DIAN, no un descuido: el CUDE se construye con
+    // importes, fechas, NIT y el PIN — ni el `CreditNoteTypeCode` ni la referencia
+    // a la factura participan. Se fija aquí porque es justo lo que alguien
+    // "corregiría" mal más adelante.
+    let parsed = read_document(&tipo20()).expect("se lee");
+    let totals = parsed.invoice.totals().expect("totales");
+    let pin = SoftwarePin::new(common::TEST_SOFTWARE_PIN).expect("PIN válido");
+    let original = cude_input_string(&parsed.invoice, &totals, &pin).expect("cadena");
+
+    let como_22 = tipo20().replace(
+        "<cbc:CreditNoteTypeCode>20</cbc:CreditNoteTypeCode>",
+        "<cbc:CreditNoteTypeCode>22</cbc:CreditNoteTypeCode>",
+    );
+    let parsed22 = read_document(&como_22).expect("se lee");
+    let totals22 = parsed22.invoice.totals().expect("totales");
+    let cambiado = cude_input_string(&parsed22.invoice, &totals22, &pin).expect("cadena");
+
+    assert_eq!(original, cambiado);
+}
+
+#[test]
+fn sin_pin_un_cude_equivocado_no_se_puede_reportar() {
+    // Un documento cuyo CUDE no corresponde a su contenido. Sin PIN no hay con qué
+    // recalcularlo, así que solo se revisa la forma — y decir "válido" sería
+    // exactamente tan honesto como el servicio puede ser sin el secreto.
+    let roto = tipo20().replace(common::CREDIT_NOTE_20_CUDE, &"a".repeat(96));
+    let report = validate_xml_with(&roto, None, None);
     assert!(
         !report.codes().contains(&ValidationCode::CufeMismatch),
         "sin PIN no se puede afirmar que el CUDE esté mal"
@@ -320,13 +384,12 @@ fn sin_pin_el_cude_solo_se_revisa_de_forma() {
 }
 
 #[test]
-fn con_pin_un_cude_que_no_corresponde_se_reporta() {
-    let pin = SoftwarePin::new(PIN).expect("PIN válido");
-    let report = validate_xml_with(&tipo20(), None, Some(&pin));
-    assert!(
-        report.codes().contains(&ValidationCode::CufeMismatch),
-        "el fixture lleva el CUFE de la factura, que no es su CUDE; debía reportarse"
-    );
+fn con_pin_un_cude_equivocado_se_reporta_como_cude() {
+    let pin = SoftwarePin::new(common::TEST_SOFTWARE_PIN).expect("PIN válido");
+    let roto = tipo20().replace(common::CREDIT_NOTE_20_CUDE, &"a".repeat(96));
+    let report = validate_xml_with(&roto, None, Some(&pin));
+    assert!(report.codes().contains(&ValidationCode::CufeMismatch));
+
     let mensaje = report
         .errors()
         .iter()
@@ -334,16 +397,17 @@ fn con_pin_un_cude_que_no_corresponde_se_reporta() {
         .map(|e| e.message.clone())
         .unwrap_or_default();
     assert!(
-        mensaje.contains("CUDE"),
-        "el mensaje debe hablar de CUDE, no de CUFE: {mensaje}"
+        mensaje.contains("CUDE") && !mensaje.contains("CUFE"),
+        "el mensaje debe hablar de CUDE y no de CUFE: {mensaje}"
     );
 }
 
 #[test]
 fn el_pin_nunca_se_imprime() {
-    let pin = SoftwarePin::new(PIN).expect("PIN válido");
-    assert!(!format!("{pin:?}").contains(PIN));
-    assert!(!format!("{pin}").contains(PIN));
+    let pin =
+        SoftwarePin::new(common::TEST_SOFTWARE_PIN).expect("common::TEST_SOFTWARE_PIN válido");
+    assert!(!format!("{pin:?}").contains(common::TEST_SOFTWARE_PIN));
+    assert!(!format!("{pin}").contains(common::TEST_SOFTWARE_PIN));
 }
 
 // ---------------------------------------------------------------------------

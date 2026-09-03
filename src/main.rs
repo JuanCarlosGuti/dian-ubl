@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use dian_ubl::cufe::{TechnicalKey, cufe_input_string};
-use dian_ubl::validate::{ValidInvoice, ValidationReport, validate_xml};
+use dian_ubl::cufe::{SoftwarePin, TechnicalKey, cufe_input_string};
+use dian_ubl::validate::{ValidInvoice, ValidationReport, validate_xml_with};
 use dian_ubl::{input, nit, xml};
 
 /// Exit code returned when the input is semantically invalid.
@@ -36,9 +36,28 @@ enum Command {
     Build(BuildArgs),
     /// Validate an existing UBL 2.1 invoice document.
     Validate(ValidateArgs),
+    /// Recompute the unique code (CUFE or CUDE) of an existing document.
+    ///
+    /// Exists so that building a test document does not require reading it out of
+    /// a validation error message. `validate` tells you a code is wrong; this
+    /// tells you what it should be.
+    Code(CodeArgs),
     /// NIT check-digit helpers.
     #[command(subcommand)]
     Nit(NitCommand),
+}
+
+#[derive(Debug, Args)]
+struct CodeArgs {
+    /// UBL XML file, or `-` for stdin.
+    #[arg(short, long)]
+    input: PathBuf,
+    /// Read the DIAN technical key from this file instead of the environment.
+    #[arg(long)]
+    technical_key_file: Option<PathBuf>,
+    /// Read the software PIN from this file instead of the environment.
+    #[arg(long)]
+    software_pin_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -68,6 +87,12 @@ struct ValidateArgs {
     /// Read the DIAN technical key from this file instead of the environment.
     #[arg(long)]
     technical_key_file: Option<PathBuf>,
+    /// Read the software PIN from this file instead of the environment.
+    ///
+    /// The PIN is what recomputes a credit note's CUDE, the way the technical key
+    /// recomputes an invoice's CUFE. They are different secrets.
+    #[arg(long)]
+    software_pin_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -89,6 +114,7 @@ fn main() -> ExitCode {
     let outcome = match cli.command {
         Command::Build(args) => build(&args),
         Command::Validate(args) => validate(&args),
+        Command::Code(args) => code(&args),
         Command::Nit(command) => nit_command(&command),
     };
     match outcome {
@@ -161,8 +187,19 @@ fn validate(args: &ValidateArgs) -> Result<(), Failure> {
         Some(path) => Some(technical_key_from_file(path)?),
         None => TechnicalKey::from_env().ok(),
     };
+    // The PIN is read the same way, and for the same reason: without it a credit
+    // note's CUDE can only be checked for shape.
+    //
+    // Before this existed, `validate` never verified a CUDE at all, so the CLI and
+    // the HTTP service disagreed about the same document — the service reported
+    // `E-CUFE-001` where the CLI said "valid". Two doors into one library must give
+    // one answer.
+    let pin = match args.software_pin_file.as_deref() {
+        Some(path) => Some(software_pin_from_file(path)?),
+        None => SoftwarePin::from_env().ok(),
+    };
     let xml = read_input(&args.input)?;
-    let report = validate_xml(&xml, key.as_ref());
+    let report = validate_xml_with(&xml, key.as_ref(), pin.as_ref());
 
     let mut stdout = std::io::stdout().lock();
     match args.format {
@@ -182,6 +219,65 @@ fn validate(args: &ValidateArgs) -> Result<(), Failure> {
     } else {
         Err(Failure::silent(EXIT_INVALID))
     }
+}
+
+/// Prints the unique code a document *should* carry, given its contents.
+///
+/// Which secret it needs depends on the document: an `Invoice` needs the
+/// technical key, a `CreditNote` the software PIN. Asking for one and supplying
+/// the other is an error rather than a silent wrong answer, because a code built
+/// from the wrong secret is well-formed and useless.
+fn code(args: &CodeArgs) -> Result<(), Failure> {
+    let xml = read_input(&args.input)?;
+    let parsed = dian_ubl::xml::read_document(&xml).map_err(|report| {
+        Failure::new(
+            EXIT_INVALID,
+            format!("the document cannot be read:\n{report}"),
+        )
+    })?;
+    let totals = parsed
+        .invoice
+        .totals()
+        .map_err(|e| Failure::new(EXIT_INVALID, format!("totals cannot be computed: {e}")))?;
+
+    let code = match parsed.kind {
+        dian_ubl::DocumentKind::Invoice => {
+            let key = match args.technical_key_file.as_deref() {
+                Some(path) => technical_key_from_file(path)?,
+                None => TechnicalKey::from_env().map_err(|e| {
+                    Failure::new(
+                        EXIT_NO_KEY,
+                        format!("an Invoice needs the technical key: {e}"),
+                    )
+                })?,
+            };
+            dian_ubl::cufe::compute_cufe(&parsed.invoice, &totals, &key)
+        }
+        dian_ubl::DocumentKind::CreditNote => {
+            let pin = match args.software_pin_file.as_deref() {
+                Some(path) => software_pin_from_file(path)?,
+                None => SoftwarePin::from_env().map_err(|e| {
+                    Failure::new(
+                        EXIT_NO_KEY,
+                        format!("a CreditNote needs the software PIN: {e}"),
+                    )
+                })?,
+            };
+            dian_ubl::cufe::compute_cude(&parsed.invoice, &totals, &pin)
+        }
+        // `DocumentKind` is `#[non_exhaustive]`: a kind added later must fail
+        // loudly here rather than be silently handed the wrong secret.
+        otro => {
+            return Err(Failure::new(
+                EXIT_INVALID,
+                format!("no unique code is defined for a `{otro}` in this version"),
+            ));
+        }
+    }
+    .map_err(|e| Failure::new(EXIT_INVALID, format!("the code cannot be computed: {e}")))?;
+
+    println!("{code}");
+    Ok(())
 }
 
 fn nit_command(command: &NitCommand) -> Result<(), Failure> {
@@ -229,6 +325,14 @@ fn technical_key_from_file(path: &Path) -> Result<TechnicalKey, Failure> {
             ),
         )
     })
+}
+
+/// Same as [`technical_key_from_file`], for the software PIN.
+fn software_pin_from_file(path: &Path) -> Result<SoftwarePin, Failure> {
+    let raw = std::fs::read_to_string(path)
+        .map_err(|e| Failure::new(EXIT_NO_KEY, format!("cannot read {}: {e}", path.display())))?;
+    SoftwarePin::new(raw.trim())
+        .map_err(|e| Failure::new(EXIT_NO_KEY, format!("the software PIN is not usable: {e}")))
 }
 
 fn read_input(path: &Path) -> Result<String, Failure> {

@@ -25,6 +25,21 @@ use time::macros::{date, offset, time};
 /// credential: it exists only so the CUFE reference vectors are reproducible.
 pub const TEST_TECHNICAL_KEY: &str = "TEST-TECHNICAL-KEY-NOT-A-REAL-DIAN-KEY";
 
+/// Synthetic software PIN, frozen by the contract. It is **not** a DIAN
+/// credential either.
+///
+/// Vive aquí y no dentro de un solo archivo de tests a propósito: cuando estaba
+/// suelto en `credit_note.rs`, escribir un test del CUDE en otro archivo exigía
+/// acordarse de que el PIN existía, y la suite de HTTP se olvidó — por eso un
+/// fixture con el CUDE equivocado pasó desapercibido.
+pub const TEST_SOFTWARE_PIN: &str = "TEST-SOFTWARE-PIN-NOT-A-REAL-DIAN-PIN";
+
+/// CUDE de `tests/fixtures/credit_note_type20.xml`, congelado por el contrato.
+pub const CREDIT_NOTE_20_CUDE: &str = "9441bee7331ebfae98cbb6fcc8927520a4f04e13661a2908fe440fe5e253cf5bf2ed28822d0cd12b6895a8de6b9816c6";
+
+/// CUDE de `tests/fixtures/credit_note_type22.xml`, congelado por el contrato.
+pub const CREDIT_NOTE_22_CUDE: &str = "39c17adb51a549ac41e2902c9557aa647dc09dd8c795803a808e468e14507a634adf14c6299cd1d1a54c8b2eab38ce37";
+
 /// CUFE of `tests/fixtures/minimal.json`, frozen by the contract.
 pub const MINIMAL_CUFE: &str = "d97baa5964b9036a95c62200dd7fae455e8ae0839aa8a5536521e2546b594dae9323e33158472d312cf7eeb95f3dfc1c";
 

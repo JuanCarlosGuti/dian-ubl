@@ -585,3 +585,196 @@ fn the_help_text_warns_that_explain_cufe_reveals_the_key() {
         run.describe()
     );
 }
+
+// ---------------------------------------------------------------------------
+// El PIN del software: que la CLI y el servicio HTTP no se contradigan
+// ---------------------------------------------------------------------------
+//
+// Antes de que `validate` leyera `DIAN_SOFTWARE_PIN`, las dos puertas a la misma
+// librería daban respuestas distintas sobre el mismo documento: el servicio HTTP
+// reportaba `E-CUFE-001` sobre una nota crédito con el CUDE equivocado y la CLI
+// la daba por válida. Estos tests fijan que digan lo mismo.
+
+const SOFTWARE_PIN_ENV: &str = "DIAN_SOFTWARE_PIN";
+
+/// El comando `validate` con los dos secretos puestos.
+fn validate_con_pin(archivo: &Path) -> assert_cmd::Command {
+    let mut cmd = Command::cargo_bin("dian-ubl").expect("el binario se construye");
+    cmd.env(TECHNICAL_KEY_ENV, TEST_TECHNICAL_KEY)
+        .env(SOFTWARE_PIN_ENV, common::TEST_SOFTWARE_PIN)
+        .arg("validate")
+        .arg("--input")
+        .arg(archivo)
+        .arg("--format")
+        .arg("json");
+    cmd
+}
+
+#[test]
+fn validate_acepta_una_nota_credito_con_su_cude_correcto() {
+    validate_con_pin(&fixture_path("credit_note_type20.xml"))
+        .assert()
+        .success();
+    validate_con_pin(&fixture_path("credit_note_type22.xml"))
+        .assert()
+        .success();
+}
+
+#[test]
+fn validate_rechaza_una_nota_credito_con_el_cude_equivocado() {
+    let roto = tempfile::NamedTempFile::new().expect("archivo temporal");
+    let xml = common::read_fixture("credit_note_type20.xml")
+        .replace(common::CREDIT_NOTE_20_CUDE, &"0".repeat(96));
+    std::fs::write(roto.path(), xml).expect("se escribe el temporal");
+
+    let salida = validate_con_pin(roto.path())
+        .assert()
+        .code(EXIT_INVALID)
+        .get_output()
+        .stdout
+        .clone();
+    let texto = String::from_utf8(salida).expect("la salida es UTF-8");
+    assert!(texto.contains("E-CUFE-001"), "salida: {texto}");
+    assert!(
+        texto.contains("CUDE"),
+        "el mensaje debe hablar de CUDE, no de CUFE: {texto}"
+    );
+}
+
+#[test]
+fn sin_pin_validate_no_puede_juzgar_el_cude() {
+    // Sin el secreto no hay con qué recalcular: la CLI solo revisa la forma. Es la
+    // misma postura que ya tenía con la clave técnica, y `GET /salud` la declara
+    // del lado del servicio.
+    let roto = tempfile::NamedTempFile::new().expect("archivo temporal");
+    let xml = common::read_fixture("credit_note_type20.xml")
+        .replace(common::CREDIT_NOTE_20_CUDE, &"0".repeat(96));
+    std::fs::write(roto.path(), xml).expect("se escribe el temporal");
+
+    let mut cmd = Command::cargo_bin("dian-ubl").expect("el binario se construye");
+    cmd.env(TECHNICAL_KEY_ENV, TEST_TECHNICAL_KEY)
+        .env_remove(SOFTWARE_PIN_ENV)
+        .arg("validate")
+        .arg("--input")
+        .arg(roto.path())
+        .arg("--format")
+        .arg("json")
+        .assert()
+        .success();
+}
+
+#[test]
+fn el_pin_no_se_pasa_por_la_linea_de_comandos() {
+    // Misma regla que la clave técnica: no existe `--software-pin <VALOR>`, porque
+    // quedaría en el historial del shell y en la lista de procesos.
+    let mut cmd = Command::cargo_bin("dian-ubl").expect("el binario se construye");
+    cmd.arg("validate")
+        .arg("--input")
+        .arg(golden_path("minimal.xml"))
+        .arg("--software-pin")
+        .arg(common::TEST_SOFTWARE_PIN)
+        .assert()
+        .code(EXIT_USAGE);
+}
+
+#[test]
+fn el_pin_se_puede_leer_de_un_archivo() {
+    let archivo = tempfile::NamedTempFile::new().expect("archivo temporal");
+    std::fs::write(archivo.path(), format!("{}\n", common::TEST_SOFTWARE_PIN))
+        .expect("se escribe el PIN");
+
+    let mut cmd = Command::cargo_bin("dian-ubl").expect("el binario se construye");
+    cmd.env(TECHNICAL_KEY_ENV, TEST_TECHNICAL_KEY)
+        .env_remove(SOFTWARE_PIN_ENV)
+        .arg("validate")
+        .arg("--input")
+        .arg(fixture_path("credit_note_type20.xml"))
+        .arg("--software-pin-file")
+        .arg(archivo.path())
+        .arg("--format")
+        .arg("json")
+        .assert()
+        .success();
+}
+
+// ---------------------------------------------------------------------------
+// `code`: el código que un documento debería llevar
+// ---------------------------------------------------------------------------
+
+#[test]
+fn code_imprime_el_cufe_de_una_factura() {
+    let mut cmd = Command::cargo_bin("dian-ubl").expect("el binario se construye");
+    let salida = cmd
+        .env(TECHNICAL_KEY_ENV, TEST_TECHNICAL_KEY)
+        .arg("code")
+        .arg("--input")
+        .arg(golden_path("minimal.xml"))
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    assert_eq!(
+        String::from_utf8(salida).expect("UTF-8").trim(),
+        common::MINIMAL_CUFE
+    );
+}
+
+#[test]
+fn code_imprime_el_cude_de_una_nota_credito() {
+    let mut cmd = Command::cargo_bin("dian-ubl").expect("el binario se construye");
+    let salida = cmd
+        .env(SOFTWARE_PIN_ENV, common::TEST_SOFTWARE_PIN)
+        .arg("code")
+        .arg("--input")
+        .arg(fixture_path("credit_note_type20.xml"))
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    assert_eq!(
+        String::from_utf8(salida).expect("UTF-8").trim(),
+        common::CREDIT_NOTE_20_CUDE
+    );
+}
+
+#[test]
+fn code_sobre_una_nota_credito_sin_pin_dice_que_falta_el_pin() {
+    // El mensaje nombra el secreto que falta. Pedir "la clave" cuando lo que hace
+    // falta es el PIN manda a alguien a poner el secreto equivocado, que produce
+    // un código bien formado y erróneo.
+    let mut cmd = Command::cargo_bin("dian-ubl").expect("el binario se construye");
+    let salida = cmd
+        .env_remove(SOFTWARE_PIN_ENV)
+        .env(TECHNICAL_KEY_ENV, TEST_TECHNICAL_KEY)
+        .arg("code")
+        .arg("--input")
+        .arg(fixture_path("credit_note_type20.xml"))
+        .assert()
+        .code(EXIT_NO_KEY)
+        .get_output()
+        .stderr
+        .clone();
+    let texto = String::from_utf8(salida).expect("UTF-8");
+    assert!(texto.contains("software PIN"), "stderr: {texto}");
+}
+
+#[test]
+fn code_no_imprime_el_secreto() {
+    let mut cmd = Command::cargo_bin("dian-ubl").expect("el binario se construye");
+    let run = cmd
+        .env(SOFTWARE_PIN_ENV, common::TEST_SOFTWARE_PIN)
+        .arg("code")
+        .arg("--input")
+        .arg(fixture_path("credit_note_type20.xml"))
+        .assert()
+        .success();
+    let salida = run.get_output();
+    let todo = format!(
+        "{}{}",
+        String::from_utf8_lossy(&salida.stdout),
+        String::from_utf8_lossy(&salida.stderr)
+    );
+    assert!(!todo.contains(common::TEST_SOFTWARE_PIN), "salida: {todo}");
+}

@@ -330,3 +330,61 @@ Lo que **no** se implemento por no poder confirmarlo: los valores exactos de
 `cbc:CustomizationID` y `cbc:ProfileID` para una nota credito bajo el Anexo 1.9.
 No hay regla que los valide. Inventarlos por analogia con la factura habria sido
 peor que no tenerlos.
+
+## 10. La CLI y el servicio HTTP tienen que dar la misma respuesta sobre el mismo documento
+
+Cuando se agrego el soporte de nota credito, `validate` no aprendio a leer el PIN
+del software. El resultado fue una divergencia entre las dos puertas de entrada a
+la misma libreria: sobre una nota credito con el CUDE equivocado, el servicio HTTP
+reportaba `E-CUFE-001` y la CLI decia `{"valid":true}`. Con 96 ceros como CUDE, la
+CLI seguia diciendo que si.
+
+No es un detalle de comodidad. Una libreria con dos frentes que se contradicen no
+tiene un contrato, tiene dos, y el que consulte primero decide que cree.
+
+**Decision:** `validate` lee `DIAN_SOFTWARE_PIN` del entorno exactamente como ya
+leia `DIAN_TECHNICAL_KEY`, y acepta `--software-pin-file` igual que
+`--technical-key-file`. Ninguno de los dos secretos se pasa por la linea de
+comandos, por la razon de la decision 6.
+
+**Cambio de comportamiento observable, y hay que decirlo:** una nota credito cuyo
+CUDE no corresponde a su contenido **ahora falla** `validate` donde antes pasaba,
+siempre que el PIN este disponible. Ninguna factura cambia de resultado, y sin PIN
+el comportamiento es el de antes: el CUDE solo se revisa de forma.
+
+Ademas se agrego `dian-ubl code --input <archivo>`, que imprime el codigo que un
+documento *deberia* llevar. Existe porque construir un documento de prueba no
+deberia obligar a leerlo de un mensaje de error: `validate` dice que el codigo esta
+mal, `code` dice cual es el correcto.
+
+## 11. `POST /validar-factura` NO devuelve el documento parseado
+
+**La pregunta.** El revisor, cuando el servicio confirma que un documento es
+valido, lo vuelve a parsear con su propio lector para sacar siete campos de
+negocio. El documento se lee dos veces, una en cada proyecto. Si la respuesta
+trajera el documento parseado, el revisor podria borrar casi todo su lector.
+
+**La decision: no.** La respuesta sigue siendo `{esValido, errores, cufe}`.
+
+Tres razones, en orden de peso:
+
+1. **Acopla el contrato HTTP a la forma interna del modelo.** Hoy `Invoice`,
+   `InvoiceLine` y `Party` se pueden refactorizar libremente porque nadie fuera de
+   este crate los ve. Publicarlos convierte cada cambio de dominio en un cambio de
+   API con dos consumidores que versionar.
+2. **El revisor necesita su lector de todos modos.** El caso interesante para el es
+   justamente el documento que este servicio *rechaza*: para reportar "el documento
+   X del lote esta mal" tiene que poder decir cual es X, y eso exige leerlo aunque
+   la validacion haya fallado. Devolver el parseado solo cuando `esValido` es
+   `true` no le quita esa necesidad, solo se la duplica.
+3. **Los dos lectores no leen lo mismo.** Este lee lo que la validacion necesita:
+   importes declarados contra recalculados, subtotales, la forma del codigo. El
+   revisor lee campos de negocio: identificador, fechas, NIT de las partes, total,
+   referencia a la factura. Que ambos abran el mismo XML no los hace el mismo
+   lector.
+
+La duplicacion real son unos siete campos. El acoplamiento seria permanente.
+
+**Lo que si se hizo** para bajar el costo de esa duplicacion: `GET /salud` publica
+`documentos`, para que el revisor descubra que tipos se aceptan en vez de
+cablearlos.
