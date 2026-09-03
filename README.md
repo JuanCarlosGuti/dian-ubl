@@ -566,7 +566,10 @@ Esto **no existe** en la v1 y no se finge que exista:
   `SendBillSync`, ni `GetStatus`, ni manejo de `ApplicationResponse`.
 - **Resolucion de rangos de numeracion.** No se consulta ni se valida que el
   consecutivo caiga dentro de un rango autorizado vigente.
-- **Notas credito y debito** (`CreditNote`, `DebitNote`) y el CUDE.
+- **Notas debito** (`DebitNote`). La **nota credito** (`CreditNote`) **si** se lee
+  y se valida desde la v0.2, con sus reglas `E-CN-*` y su CUDE — ver la seccion
+  "Notas credito" mas abajo. Lo que sigue fuera de alcance es *escribir* una nota
+  credito: el writer solo produce `Invoice`.
 - **Documento soporte, nomina electronica, RADIAN.**
 - **Impuestos distintos del IVA**: INC, ICA, bolsas plasticas, retenciones. Sus
   casillas en la formula del CUFE se emiten con `0.00`, que es lo correcto
