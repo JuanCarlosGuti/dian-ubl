@@ -5,6 +5,7 @@
 //! the XML itself cannot be parsed.
 
 mod codes;
+mod credit_note_rules;
 mod report;
 mod rules;
 mod xml_rules;
@@ -12,7 +13,7 @@ mod xml_rules;
 pub use codes::ValidationCode;
 pub use report::{ValidationError, ValidationReport};
 
-use crate::cufe::{Cufe, CufeError, TechnicalKey, compute_cufe};
+use crate::cufe::{Cufe, CufeError, SoftwarePin, TechnicalKey, compute_cufe};
 use crate::model::{Invoice, Totals, TotalsError};
 use rules::PartyRole;
 
@@ -63,7 +64,23 @@ pub fn validate_invoice(invoice: &Invoice) -> ValidationReport {
 /// compared. When it is `None`, the CUFE is only checked for shape.
 #[must_use]
 pub fn validate_xml(xml: &str, key: Option<&TechnicalKey>) -> ValidationReport {
-    xml_rules::validate_document(xml, key)
+    xml_rules::validate_document(xml, key, None)
+}
+
+/// Same as [`validate_xml`], plus the software PIN needed to recompute the CUDE
+/// of a `CreditNote`.
+///
+/// Two secrets rather than one because DIAN uses two: the CUFE of an invoice is
+/// built from the technical key, the CUDE of a credit note from the PIN of the
+/// registered software. Passing only the key still validates a credit note
+/// completely except for its CUDE, which is then checked for shape alone.
+#[must_use]
+pub fn validate_xml_with(
+    xml: &str,
+    key: Option<&TechnicalKey>,
+    pin: Option<&SoftwarePin>,
+) -> ValidationReport {
+    xml_rules::validate_document(xml, key, pin)
 }
 
 /// An [`Invoice`] that passed [`validate_invoice`], with its totals and CUFE

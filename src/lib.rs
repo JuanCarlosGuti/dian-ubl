@@ -21,8 +21,8 @@ pub mod nit;
 pub mod validate;
 pub mod xml;
 
-pub use cufe::{Cufe, TechnicalKey};
-pub use model::{Invoice, InvoiceLine, Party, Totals};
+pub use cufe::{Cufe, SoftwarePin, TechnicalKey};
+pub use model::{CreditNoteType, DocumentKind, Invoice, InvoiceLine, Party, Totals};
 pub use money::{Money, Quantity, TaxRate};
 pub use nit::Nit;
 pub use validate::{ValidInvoice, ValidationCode, ValidationError, ValidationReport};

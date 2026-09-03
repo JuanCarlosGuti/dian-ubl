@@ -130,6 +130,75 @@ impl fmt::Display for TechnicalKey {
     }
 }
 
+/// Environment variable the software PIN is read from.
+pub const SOFTWARE_PIN_ENV: &str = "DIAN_SOFTWARE_PIN";
+
+/// The PIN of the registered software, used to build the **CUDE** of documents
+/// that are not invoices.
+///
+/// It is a *different secret* from [`TechnicalKey`], and the distinction is the
+/// whole reason this is its own type rather than a `String`: the CUFE of an
+/// invoice is built with the technical key, the CUDE of a credit note with this
+/// PIN, and swapping them silently produces a digest that is wrong but perfectly
+/// well-formed — 96 hex characters that no verifier would flag as malformed.
+///
+/// See `DECISIONES.md`, decision 12.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SoftwarePin(String);
+
+impl SoftwarePin {
+    /// Maximum accepted length, mirroring [`TechnicalKey::MAX_LENGTH`].
+    pub const MAX_LENGTH: usize = 200;
+
+    /// Validates and wraps a PIN, with the same rules as [`TechnicalKey::new`].
+    pub fn new(pin: impl Into<String>) -> Result<SoftwarePin, TechnicalKeyError> {
+        let pin = pin.into();
+        if pin.is_empty() {
+            return Err(TechnicalKeyError::Empty);
+        }
+        if pin
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_ascii_control())
+        {
+            return Err(TechnicalKeyError::InvalidCharacters);
+        }
+        if pin.chars().count() > SoftwarePin::MAX_LENGTH {
+            return Err(TechnicalKeyError::TooLong {
+                max: SoftwarePin::MAX_LENGTH,
+            });
+        }
+        Ok(SoftwarePin(pin))
+    }
+
+    /// Reads [`SOFTWARE_PIN_ENV`]. A trailing `\n` is trimmed before validation.
+    pub fn from_env() -> Result<SoftwarePin, TechnicalKeyError> {
+        let raw = std::env::var(SOFTWARE_PIN_ENV)
+            .map_err(|_| TechnicalKeyError::MissingEnv(SOFTWARE_PIN_ENV.to_owned()))?;
+        SoftwarePin::new(raw.trim_end_matches('\n'))
+    }
+
+    /// Deliberately verbose accessor for the secret material.
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+const REDACTED_PIN: &str = "SoftwarePin(<redacted>)";
+
+impl fmt::Debug for SoftwarePin {
+    /// Redacted, for the same reason [`TechnicalKey`] is.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(REDACTED_PIN)
+    }
+}
+
+impl fmt::Display for SoftwarePin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(REDACTED_PIN)
+    }
+}
+
 /// Why a CUFE could not be produced or parsed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CufeError {
@@ -188,6 +257,39 @@ pub fn cufe_input_string(
     totals: &Totals,
     key: &TechnicalKey,
 ) -> Result<String, CufeError> {
+    unique_code_input(invoice, totals, key.expose())
+}
+
+/// The string hashed to obtain the **CUDE** of a credit note.
+///
+/// Identical to [`cufe_input_string`] in every field and in their order, with a
+/// single substitution: the technical key is replaced by the software PIN.
+///
+/// Concatenation order, with no separators:
+/// `NumFac | FecFac | HorFac | ValFac | "01" | ValIva | "04" | ValInc |
+///  "03" | ValIca | ValTot | NitOFE | NumAdq | PIN | TipoAmbiente`
+///
+/// **Confianza en la fórmula: ALTA, pero no verificada contra la fuente
+/// primaria.** Se trianguló en dos implementaciones independientes en
+/// producción (`bit4bit/facho` en Python y `OCA/l10n-colombia` para Odoo), y una
+/// tercera que usa la clave técnica se descartó por contradecir a las otras dos.
+/// El Anexo Técnico oficial de la DIAN, sección 11.1, es un PDF de más de 700
+/// páginas que no se pudo leer completo. Ver `DECISIONES.md`, decisión 12.
+pub fn cude_input_string(
+    invoice: &Invoice,
+    totals: &Totals,
+    pin: &SoftwarePin,
+) -> Result<String, CufeError> {
+    unique_code_input(invoice, totals, pin.expose())
+}
+
+/// The shared body of both. `secret` is the technical key for a CUFE and the
+/// software PIN for a CUDE; nothing else differs.
+fn unique_code_input(
+    invoice: &Invoice,
+    totals: &Totals,
+    secret: &str,
+) -> Result<String, CufeError> {
     if invoice.supplier.identification.kind != IdentificationKind::Nit {
         return Err(CufeError::SupplierMustBeNit);
     }
@@ -218,7 +320,7 @@ pub fn cufe_input_string(
         val_tot = totals.payable_amount,
         nit_ofe = invoice.supplier.identification.number,
         num_adq = invoice.customer.identification.number,
-        cl_tec = key.expose(),
+        cl_tec = secret,
         ambiente = invoice.environment.code(),
     ))
 }
@@ -229,12 +331,28 @@ pub fn compute_cufe(
     totals: &Totals,
     key: &TechnicalKey,
 ) -> Result<Cufe, CufeError> {
-    let input = cufe_input_string(invoice, totals, key)?;
+    Ok(digest_of(&cufe_input_string(invoice, totals, key)?))
+}
+
+/// SHA-384 of [`cude_input_string`], rendered as lowercase hex.
+///
+/// The result is a [`Cufe`] because a CUDE has the same shape — 96 lowercase hex
+/// characters — and every consumer treats it the same way. What differs is how
+/// it is built, not what it is.
+pub fn compute_cude(
+    invoice: &Invoice,
+    totals: &Totals,
+    pin: &SoftwarePin,
+) -> Result<Cufe, CufeError> {
+    Ok(digest_of(&cude_input_string(invoice, totals, pin)?))
+}
+
+fn digest_of(input: &str) -> Cufe {
     let digest = Sha384::digest(input.as_bytes());
     let mut hex = String::with_capacity(CUFE_LENGTH);
     for byte in digest {
         // Lowercase hex is the only accepted rendering; see `Cufe::parse`.
         hex.push_str(&format!("{byte:02x}"));
     }
-    Ok(Cufe(hex))
+    Cufe(hex)
 }

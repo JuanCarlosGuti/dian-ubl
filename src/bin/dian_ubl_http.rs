@@ -5,13 +5,15 @@
 //!
 //! - `DIAN_UBL_HTTP_ADDR` — listen address, default `127.0.0.1:8088`.
 //!   The default is loopback on purpose: exposing it needs a deliberate act.
-//! - `DIAN_TECHNICAL_KEY` — the DIAN technical key. Optional; without it the
-//!   CUFE is only shape-checked, and `GET /salud` says so.
+//! - `DIAN_TECHNICAL_KEY` — the DIAN technical key, used for an invoice's CUFE.
+//!   Optional; without it the CUFE is only shape-checked, and `GET /salud` says so.
+//! - `DIAN_SOFTWARE_PIN` — the registered software's PIN, used for a credit
+//!   note's CUDE. A different secret from the key, and independently optional.
 //! - `DIAN_UBL_HTTP_BODY_LIMIT` — max request body in bytes.
 
 use std::process::ExitCode;
 
-use dian_ubl::cufe::TechnicalKey;
+use dian_ubl::cufe::{SoftwarePin, TechnicalKey};
 use dian_ubl::http::{DEFAULT_BODY_LIMIT_BYTES, EstadoServicio, enrutador};
 
 const DIRECCION_ENV: &str = "DIAN_UBL_HTTP_ADDR";
@@ -51,7 +53,25 @@ async fn main() -> ExitCode {
     }
     .con_limite_de_cuerpo(limite);
 
+    // The PIN is independent of the key: a deployment may hold one, both or
+    // neither. As with the key, present-but-malformed is fatal and absent is not.
+    let estado = match SoftwarePin::from_env() {
+        Ok(pin) => estado.con_pin(pin),
+        Err(dian_ubl::cufe::TechnicalKeyError::MissingEnv(_)) => {
+            eprintln!(
+                "aviso: sin DIAN_SOFTWARE_PIN. El CUDE de las notas credito solo se revisa de \
+                 forma, no se recalcula."
+            );
+            estado
+        }
+        Err(error) => {
+            eprintln!("DIAN_SOFTWARE_PIN esta presente pero no es valido: {error}");
+            return ExitCode::from(2);
+        }
+    };
+
     let verifica = estado.verifica_cufe();
+    let verifica_cude = estado.verifica_cude();
     let app = enrutador(estado);
 
     let escucha = match tokio::net::TcpListener::bind(&direccion).await {
@@ -63,7 +83,8 @@ async fn main() -> ExitCode {
     };
 
     eprintln!(
-        "dian-ubl-http {} escuchando en {direccion} (verifica CUFE: {verifica}, límite {limite} bytes)",
+        "dian-ubl-http {} escuchando en {direccion} \
+         (verifica CUFE: {verifica}, verifica CUDE: {verifica_cude}, límite {limite} bytes)",
         env!("CARGO_PKG_VERSION")
     );
 

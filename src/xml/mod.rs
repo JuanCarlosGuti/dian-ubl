@@ -6,7 +6,10 @@
 mod reader;
 mod writer;
 
-pub use reader::{DeclaredTaxSubtotal, ParsedInvoice, read_invoice};
+pub use reader::{
+    BillingReference, CreditNoteFields, DeclaredTaxSubtotal, ParsedInvoice, read_document,
+    read_invoice,
+};
 pub use writer::{XmlError, write_invoice};
 
 /// UBL 2.1 Invoice namespace.

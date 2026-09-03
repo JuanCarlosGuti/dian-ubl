@@ -272,3 +272,61 @@ aqui y en el README.
 El ordenamiento por `(path, code)` no es cosmetico: sin el, el informe dependeria
 del orden en que corrieron las reglas, y un golden del informe seria fragil ante
 cualquier reordenamiento del validador.
+
+## 8. La nota credito comparte el lector con la factura, parametrizado por tipo
+
+`Invoice` y `CreditNote` comparten las partes, los totales, los impuestos y la
+mayoria de las reglas. Difieren en cuatro cosas: el elemento raiz, el nombre del
+elemento de linea (`InvoiceLine` / `CreditNoteLine`), el de la cantidad
+(`InvoicedQuantity` / `CreditedQuantity`) y el codigo unico (CUFE / CUDE).
+
+La alternativa era un segundo lector. Se descarto porque duplicaba ~700 lineas
+que se irian separando con el tiempo: el dia que se corrija un bug de lectura de
+importes habria que acordarse de corregirlo dos veces.
+
+Lo que se hizo: un `DocumentKind` del que salen los nombres de elemento y el
+prefijo de las rutas reportadas, y un lector que lo lleva como campo. Que el
+camino de la factura no cambio se demuestra sin argumentar: los 234 tests que
+existian antes del cambio pasan sin haber editado ninguno.
+
+`read_invoice` sigue rechazando una nota credito con el mismo mensaje de siempre.
+Quien pidio explicitamente una factura debe seguir recibiendo el mismo rechazo;
+el que acepta los dos documentos es `read_document`, que es nuevo.
+
+## 9. El CUDE se construye con el PIN del software, y por eso el PIN es su propio tipo
+
+El CUDE de una nota credito se calcula igual que el CUFE de una factura, con los
+mismos campos en el mismo orden, salvo uno: donde el CUFE lleva la **clave
+tecnica**, el CUDE lleva el **PIN del software registrado**.
+
+Son dos secretos distintos, y confundirlos no produce un error visible: produce
+un digest perfectamente bien formado —96 caracteres hexadecimales— que
+simplemente esta mal. Ningun chequeo de forma lo detecta. Por eso `SoftwarePin`
+es un tipo aparte de `TechnicalKey` en vez de un `String`: el compilador impide
+pasar uno donde va el otro.
+
+Por la misma razon `validate_xml_with` recibe los dos por separado y cada
+documento solo recibe el suyo, y `GET /salud` publica `verificaCufe` y
+`verificaCude` como dos banderas y no como una: un despliegue puede tener la
+clave y no el PIN, y colapsarlas haria creer que verifica notas credito cuando
+no puede.
+
+### Sobre la confianza en la formula
+
+**ALTA, pero no verificada contra la fuente primaria.** Se triangulo en dos
+implementaciones independientes en produccion (`bit4bit/facho` en Python y
+`OCA/l10n-colombia` para Odoo, esta ultima con un test llamado
+`test_cude_uses_pin_instead_of_technical_key`), y ademas se recalculo el SHA-384
+a mano contra vectores de prueba, coincidiendo byte a byte. Una tercera
+implementacion que usa la clave tecnica para notas credito se descarto por
+contradecir a las otras dos; su propio autor dejo un comentario `OJO CUDE`.
+
+El Anexo Tecnico oficial de la DIAN, seccion 11.1, es un PDF de mas de 700
+paginas del que no se pudo leer el cuerpo. **Mientras eso no se confirme, la
+formula se trata como no verificada**, igual que cualquier otra cifra normativa
+de este ecosistema.
+
+Lo que **no** se implemento por no poder confirmarlo: los valores exactos de
+`cbc:CustomizationID` y `cbc:ProfileID` para una nota credito bajo el Anexo 1.9.
+No hay regla que los valide. Inventarlos por analogia con la factura habria sido
+peor que no tenerlos.

@@ -9,10 +9,9 @@ use time::parsing::Parsed;
 use time::{Date, Time, UtcOffset};
 
 use super::NS_INVOICE;
-use crate::model::{DocumentKind, NS_CREDIT_NOTE,
-
-    Address, Environment, IdentificationKind, Invoice, InvoiceLine, LineTax, Party,
-    PartyIdentification, PaymentMeans,
+use crate::model::{
+    Address, DocumentKind, Environment, IdentificationKind, Invoice, InvoiceLine, LineTax,
+    NS_CREDIT_NOTE, Party, PartyIdentification, PaymentMeans,
 };
 use crate::money::{Money, Quantity, TaxRate};
 use crate::validate::{ValidationCode, ValidationError, ValidationReport};
@@ -27,6 +26,8 @@ const TIME_FORMAT: &[BorrowedFormatItem<'_>] =
 /// document-level values that were *written* in it (as opposed to recomputed).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedInvoice {
+    /// Which document this was read from.
+    pub kind: DocumentKind,
     /// The reconstructed domain object.
     pub invoice: Invoice,
     /// `cbc:UUID` exactly as it appeared, before any shape check.
@@ -44,6 +45,45 @@ pub struct ParsedInvoice {
     /// The document-level `cac:TaxSubtotal` elements, already parsed. Empty when
     /// the document carries no `cac:TaxTotal` at all.
     pub declared_tax_subtotals: Vec<DeclaredTaxSubtotal>,
+    /// Present only when [`ParsedInvoice::kind`] is
+    /// [`DocumentKind::CreditNote`].
+    pub credit_note: Option<CreditNoteFields>,
+}
+
+/// The invoice a credit note points at, as written in
+/// `cac:BillingReference/cac:InvoiceDocumentReference`.
+///
+/// This is the piece a reconciliation needs: `uuid` carries the **CUFE of the
+/// referenced invoice**, which is what lets a consumer decide whether the note
+/// points at a document that actually exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BillingReference {
+    /// `cbc:ID` — the referenced invoice's number, e.g. `SETP990000015`.
+    pub id: String,
+    /// `cbc:UUID` — the referenced invoice's CUFE, exactly as written.
+    pub uuid: String,
+    /// The `schemeName` attribute of `cbc:UUID`, normally `CUFE-SHA384`.
+    pub uuid_scheme: Option<String>,
+    /// `cbc:IssueDate` of the referenced invoice, as written.
+    pub issue_date: Option<String>,
+}
+
+/// What a `CreditNote` carries that an `Invoice` does not.
+///
+/// Every field is read without failing the parse: an absent type code or a
+/// missing reference is a *rule* violation (`E-CN-*`), not a document that
+/// cannot be read. Keeping the two apart is what lets a consumer receive the
+/// full list of findings instead of stopping at the first one.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CreditNoteFields {
+    /// `cbc:CreditNoteTypeCode` as written. `None` when the element is absent.
+    pub type_code: Option<String>,
+    /// The referenced invoice, when `cac:BillingReference` is present.
+    pub billing_reference: Option<BillingReference>,
+    /// `cac:DiscrepancyResponse/cbc:ResponseCode` — the correction concept.
+    pub discrepancy_code: Option<String>,
+    /// Whether `cac:InvoicePeriod` is present. Required on a type `22` note.
+    pub has_invoice_period: bool,
 }
 
 /// One `cac:TaxSubtotal` of the document-level `cac:TaxTotal`, as declared.
@@ -108,6 +148,28 @@ pub fn read_invoice(xml: &str) -> Result<ParsedInvoice, ValidationReport> {
     };
     let parsed = reader.invoice(&root);
     match parsed {
+        Some(parsed) if reader.report.is_empty() => Ok(parsed),
+        _ => Err(reader.finish()),
+    }
+}
+
+/// Parses any document this crate knows: `Invoice` or `CreditNote`.
+///
+/// Unlike [`read_invoice`], which refuses anything that is not an invoice, this
+/// dispatches on the root element and fills
+/// [`ParsedInvoice::credit_note`] when the document is a credit note.
+///
+/// # Errors
+///
+/// The same report [`read_invoice`] would produce, except that `E-XML-003` names
+/// both accepted roots instead of only `Invoice`.
+pub fn read_document(xml: &str) -> Result<ParsedInvoice, ValidationReport> {
+    let (root, kind) = parse_tree(xml, None)?;
+    let mut reader = DocumentReader {
+        report: ValidationReport::new(),
+        kind,
+    };
+    match reader.invoice(&root) {
         Some(parsed) if reader.report.is_empty() => Ok(parsed),
         _ => Err(reader.finish()),
     }
@@ -382,7 +444,13 @@ impl DocumentReader {
 
         let (declared_tax_total, declared_tax_subtotals) = self.document_tax_total(root)?;
 
+        let credit_note = match self.kind {
+            DocumentKind::CreditNote => Some(self.credit_note_fields(root)),
+            DocumentKind::Invoice => None,
+        };
+
         Some(ParsedInvoice {
+            kind: self.kind,
             invoice: Invoice {
                 series,
                 number,
@@ -404,7 +472,49 @@ impl DocumentReader {
             declared_payable_amount,
             declared_tax_total,
             declared_tax_subtotals,
+            credit_note,
         })
+    }
+
+    /// Reads the credit-note-only elements. Never reports: absence here is a
+    /// rule violation for `validate`, not a document that cannot be read.
+    fn credit_note_fields(&mut self, root: &Element) -> CreditNoteFields {
+        let type_code = root
+            .child("CreditNoteTypeCode")
+            .map(|element| element.text.trim().to_owned());
+
+        let billing_reference = root
+            .child("BillingReference")
+            .and_then(|reference| reference.child("InvoiceDocumentReference"))
+            .map(|document| BillingReference {
+                id: document
+                    .child("ID")
+                    .map(|e| e.text.trim().to_owned())
+                    .unwrap_or_default(),
+                uuid: document
+                    .child("UUID")
+                    .map(|e| e.text.trim().to_owned())
+                    .unwrap_or_default(),
+                uuid_scheme: document
+                    .child("UUID")
+                    .and_then(|e| e.attribute("schemeName"))
+                    .map(str::to_owned),
+                issue_date: document
+                    .child("IssueDate")
+                    .map(|e| e.text.trim().to_owned()),
+            });
+
+        let discrepancy_code = root
+            .child("DiscrepancyResponse")
+            .and_then(|response| response.child("ResponseCode"))
+            .map(|element| element.text.trim().to_owned());
+
+        CreditNoteFields {
+            type_code,
+            billing_reference,
+            discrepancy_code,
+            has_invoice_period: root.child("InvoicePeriod").is_some(),
+        }
     }
 
     fn date(&mut self, root: &Element) -> Option<Date> {

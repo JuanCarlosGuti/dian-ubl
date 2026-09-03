@@ -63,8 +63,15 @@ pub struct RespuestaSalud {
     /// Crate version, so a consumer can tell which build it is talking to.
     pub version: &'static str,
     /// `false` when the service runs without the DIAN technical key and can
-    /// therefore only check the CUFE's shape, never recompute it.
+    /// therefore only check an invoice's CUFE shape, never recompute it.
     pub verifica_cufe: bool,
+    /// `false` when the service runs without the software PIN and can therefore
+    /// only check a credit note's CUDE shape. The two secrets are independent:
+    /// a deployment can verify invoices and not credit notes, or the reverse.
+    pub verifica_cude: bool,
+    /// Document kinds this build accepts, so a consumer can discover support
+    /// instead of hardcoding it.
+    pub documentos: &'static [&'static str],
     /// The only currency this version supports.
     pub moneda: &'static str,
 }

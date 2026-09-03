@@ -82,6 +82,21 @@ pub enum ValidationCode {
     UnexpectedRoot,
     /// `E-XML-004` a numeric element could not be read as an exact decimal.
     UnreadableAmount,
+    // -- nota crédito -------------------------------------------------------
+    /// `E-CN-001` `cbc:CreditNoteTypeCode` is absent or is not `20` / `22`.
+    InvalidCreditNoteType,
+    /// `E-CN-002` a type `20` note carries no `cac:BillingReference`.
+    MissingBillingReference,
+    /// `E-CN-003` a type `22` note carries a `cac:BillingReference`.
+    UnexpectedBillingReference,
+    /// `E-CN-004` a type `22` note carries no `cac:InvoicePeriod`.
+    MissingInvoicePeriod,
+    /// `E-CN-005` the referenced `cbc:UUID` is not a well-formed CUFE.
+    MalformedReferencedCufe,
+    /// `E-CN-006` `cbc:ResponseCode` is not one of the six DIAN concepts.
+    InvalidDiscrepancyCode,
+    /// `E-CN-007` concept `2` (anulación) on a note that references no invoice.
+    AnnulmentWithoutReference,
 }
 
 impl ValidationCode {
@@ -123,6 +138,13 @@ impl ValidationCode {
             ValidationCode::MissingElement => "E-XML-002",
             ValidationCode::UnexpectedRoot => "E-XML-003",
             ValidationCode::UnreadableAmount => "E-XML-004",
+            ValidationCode::InvalidCreditNoteType => "E-CN-001",
+            ValidationCode::MissingBillingReference => "E-CN-002",
+            ValidationCode::UnexpectedBillingReference => "E-CN-003",
+            ValidationCode::MissingInvoicePeriod => "E-CN-004",
+            ValidationCode::MalformedReferencedCufe => "E-CN-005",
+            ValidationCode::InvalidDiscrepancyCode => "E-CN-006",
+            ValidationCode::AnnulmentWithoutReference => "E-CN-007",
         }
     }
 }

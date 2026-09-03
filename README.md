@@ -600,20 +600,21 @@ Configuración, solo por entorno:
 | Variable | Por defecto | Para qué |
 |---|---|---|
 | `DIAN_UBL_HTTP_ADDR` | `127.0.0.1:8088` | Dirección de escucha. Loopback a propósito: exponerlo tiene que ser un acto deliberado |
-| `DIAN_TECHNICAL_KEY` | — | Clave técnica DIAN. Sin ella el CUFE solo se revisa de forma, y `GET /salud` lo declara |
+| `DIAN_TECHNICAL_KEY` | — | Clave técnica DIAN, para el CUFE de una factura. Sin ella el CUFE solo se revisa de forma, y `GET /salud` lo declara |
+| `DIAN_SOFTWARE_PIN` | — | PIN del software registrado, para el CUDE de una nota crédito. Secreto **distinto** de la clave técnica |
 | `DIAN_UBL_HTTP_BODY_LIMIT` | `16777216` | Máximo del cuerpo, en bytes |
 
 ### Rutas
 
 ```
-POST /validar-factura            { "xml": "<Invoice>…</Invoice>" }
+POST /validar-factura            { "xml": "<Invoice>…</Invoice>" }   # o <CreditNote>
   → 200 { "esValido": bool, "errores": [{"codigo","mensaje","ruta"}], "cufe": string|null }
 
 GET  /nit/{numero}/digito-verificacion
   → 200 { "numero", "digitoVerificacion", "nitCompleto" }
 
 GET  /salud
-  → 200 { "estado", "version", "verificaCufe", "moneda" }
+  → 200 { "estado", "version", "verificaCufe", "verificaCude", "documentos", "moneda" }
 ```
 
 Los nombres de campo son los que ya asumían los dos consumidores escritos antes
@@ -629,8 +630,30 @@ de la *petición*: cuerpo mal formado, cuerpo sobre el límite, ruta desconocida
 Mezclar las dos obligaría a los consumidores a tratar un resultado normal como
 una excepción de transporte.
 
-### Límite conocido: notas crédito
+### Notas crédito
 
-La v1 solo lee `Invoice`. Una `CreditNote` responde `esValido: false` con
-`E-XML-003`. Está fijado por un test (`tests/http.rs`) para que el día que se
-agregue soporte, el cambio de contrato sea consciente y no silencioso.
+El servicio acepta `Invoice` y `CreditNote`; `GET /salud` publica cuáles en
+`documentos`. Una nota crédito corre todas las reglas compartidas más las suyas
+propias (`E-CN-001` … `E-CN-007`), y sus rutas se reportan con el prefijo
+`/CreditNote`.
+
+Su código único es el **CUDE**, que se construye con el **PIN del software**
+(`DIAN_SOFTWARE_PIN`) y no con la clave técnica. Son secretos distintos y el
+servicio los declara por separado: `verificaCufe` y `verificaCude`. Un despliegue
+puede tener uno y no el otro.
+
+Reglas propias de la nota crédito:
+
+| Código | Qué detecta |
+|---|---|
+| `E-CN-001` | `cbc:CreditNoteTypeCode` ausente o distinto de `20` / `22` |
+| `E-CN-002` | tipo `20` (referencia una factura) sin `cac:BillingReference` |
+| `E-CN-003` | tipo `22` (no referencia ninguna) con `cac:BillingReference` |
+| `E-CN-004` | tipo `22` sin `cac:InvoicePeriod` |
+| `E-CN-005` | el `cbc:UUID` referenciado no es un CUFE bien formado |
+| `E-CN-006` | concepto de corrección fuera de los seis de la DIAN |
+| `E-CN-007` | concepto `2` (anulación) en una nota que no referencia factura |
+
+**Fuera de alcance, por no haberse podido confirmar:** los valores exactos de
+`cbc:CustomizationID` y `cbc:ProfileID` de una nota crédito bajo el Anexo Técnico
+1.9. No se validan. Ver `DECISIONES.md`, decisión 9.

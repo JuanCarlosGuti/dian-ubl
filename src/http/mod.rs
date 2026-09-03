@@ -32,9 +32,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 
-use crate::cufe::TechnicalKey;
-use crate::validate::validate_xml;
-use crate::xml::read_invoice;
+use crate::cufe::{SoftwarePin, TechnicalKey};
+use crate::validate::validate_xml_with;
+use crate::xml::read_document;
 use crate::{DEFAULT_CURRENCY, nit};
 
 use dto::{
@@ -55,6 +55,7 @@ pub const DEFAULT_BODY_LIMIT_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Clone)]
 pub struct EstadoServicio {
     key: Option<Arc<TechnicalKey>>,
+    pin: Option<Arc<SoftwarePin>>,
     body_limit: usize,
 }
 
@@ -63,6 +64,7 @@ impl std::fmt::Debug for EstadoServicio {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EstadoServicio")
             .field("key", &self.key.as_ref().map(|_| "<presente>"))
+            .field("pin", &self.pin.as_ref().map(|_| "<presente>"))
             .field("body_limit", &self.body_limit)
             .finish()
     }
@@ -74,8 +76,18 @@ impl EstadoServicio {
     pub fn con_clave(key: TechnicalKey) -> EstadoServicio {
         EstadoServicio {
             key: Some(Arc::new(key)),
+            pin: None,
             body_limit: DEFAULT_BODY_LIMIT_BYTES,
         }
+    }
+
+    /// Adds the software PIN, which is what lets a credit note's CUDE be
+    /// recomputed. Separate from the key on purpose: they are different secrets
+    /// and a deployment may legitimately hold only one of them.
+    #[must_use]
+    pub fn con_pin(mut self, pin: SoftwarePin) -> EstadoServicio {
+        self.pin = Some(Arc::new(pin));
+        self
     }
 
     /// A service without the DIAN technical key.
@@ -88,6 +100,7 @@ impl EstadoServicio {
     pub fn sin_clave() -> EstadoServicio {
         EstadoServicio {
             key: None,
+            pin: None,
             body_limit: DEFAULT_BODY_LIMIT_BYTES,
         }
     }
@@ -99,10 +112,16 @@ impl EstadoServicio {
         self
     }
 
-    /// `true` when the CUFE is recomputed rather than only shape-checked.
+    /// `true` when an invoice's CUFE is recomputed rather than shape-checked.
     #[must_use]
     pub fn verifica_cufe(&self) -> bool {
         self.key.is_some()
+    }
+
+    /// `true` when a credit note's CUDE is recomputed rather than shape-checked.
+    #[must_use]
+    pub fn verifica_cude(&self) -> bool {
+        self.pin.is_some()
     }
 }
 
@@ -128,11 +147,16 @@ async fn salud(State(estado): State<EstadoServicio>) -> Json<RespuestaSalud> {
         estado: "ok",
         version: env!("CARGO_PKG_VERSION"),
         verifica_cufe: estado.verifica_cufe(),
+        verifica_cude: estado.verifica_cude(),
+        documentos: &["Invoice", "CreditNote"],
         moneda: DEFAULT_CURRENCY,
     })
 }
 
 /// `POST /validar-factura`
+///
+/// Accepts an `Invoice` or a `CreditNote`; the route keeps its name because two
+/// consumers already call it and renaming it would break them for no gain.
 ///
 /// The body is taken as a `Result` so that a malformed or oversized payload
 /// becomes a problem detail instead of axum's default plain-text rejection.
@@ -155,7 +179,7 @@ async fn validar_factura(
         .into_response();
     }
 
-    let reporte = validate_xml(&solicitud.xml, estado.key.as_deref());
+    let reporte = validate_xml_with(&solicitud.xml, estado.key.as_deref(), estado.pin.as_deref());
     let es_valido = reporte.is_valid();
 
     let errores: Vec<ErrorEstructural> = reporte
@@ -178,7 +202,7 @@ async fn validar_factura(
     // The CUFE is only reported for a document that passed. Handing back the
     // CUFE of a document we just rejected would invite a consumer to store it.
     let cufe = if es_valido {
-        read_invoice(&solicitud.xml)
+        read_document(&solicitud.xml)
             .ok()
             .map(|parsed| parsed.declared_cufe)
     } else {
