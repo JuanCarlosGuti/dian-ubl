@@ -9,7 +9,8 @@ use time::parsing::Parsed;
 use time::{Date, Time, UtcOffset};
 
 use super::NS_INVOICE;
-use crate::model::{
+use crate::model::{DocumentKind, NS_CREDIT_NOTE,
+
     Address, Environment, IdentificationKind, Invoice, InvoiceLine, LineTax, Party,
     PartyIdentification, PaymentMeans,
 };
@@ -100,9 +101,10 @@ impl Element {
 /// domain fields is a convention — the longest trailing run of digits is taken
 /// as the number. Any split reproduces the same `cbc:ID` and the same CUFE.
 pub fn read_invoice(xml: &str) -> Result<ParsedInvoice, ValidationReport> {
-    let root = parse_tree(xml)?;
+    let (root, kind) = parse_tree(xml, Some(DocumentKind::Invoice))?;
     let mut reader = DocumentReader {
         report: ValidationReport::new(),
+        kind,
     };
     let parsed = reader.invoice(&root);
     match parsed {
@@ -112,7 +114,14 @@ pub fn read_invoice(xml: &str) -> Result<ParsedInvoice, ValidationReport> {
 }
 
 /// Builds the element tree, or reports `E-XML-001` / `E-XML-003`.
-fn parse_tree(xml: &str) -> Result<Element, ValidationReport> {
+///
+/// `expected` pins the accepted root: `Some(kind)` refuses anything else with the
+/// message that kind's callers already rely on, `None` accepts any document this
+/// crate knows and reports which one it found.
+fn parse_tree(
+    xml: &str,
+    expected: Option<DocumentKind>,
+) -> Result<(Element, DocumentKind), ValidationReport> {
     let mut reader = NsReader::from_str(xml);
     reader.config_mut().trim_text(true);
     let decoder = reader.decoder();
@@ -168,17 +177,35 @@ fn parse_tree(xml: &str) -> Result<Element, ValidationReport> {
     let Some(root) = root else {
         return Err(single(malformed_xml("the document has no root element")));
     };
-    if root.name != "Invoice" || root_namespace.as_deref() != Some(NS_INVOICE) {
-        return Err(single(ValidationError {
+    let found = DocumentKind::from_root(&root.name, root_namespace.as_deref());
+    match (expected, found) {
+        // The caller asked for one kind and got it.
+        (Some(wanted), Some(actual)) if wanted == actual => Ok((root, actual)),
+        // The caller asked for one kind and got something else, or something
+        // unrecognised. The message names the kind that was required, which is
+        // what `read_invoice`'s callers have always seen.
+        (Some(wanted), _) => Err(single(ValidationError {
             path: "/".to_owned(),
             code: ValidationCode::UnexpectedRoot,
             message: format!(
-                "the root element must be `Invoice` in `{NS_INVOICE}`, found `{}`",
+                "the root element must be `{}` in `{}`, found `{}`",
+                wanted.root_element(),
+                wanted.namespace(),
                 root.name
             ),
-        }));
+        })),
+        // The caller accepts any known document.
+        (None, Some(actual)) => Ok((root, actual)),
+        (None, None) => Err(single(ValidationError {
+            path: "/".to_owned(),
+            code: ValidationCode::UnexpectedRoot,
+            message: format!(
+                "the root element must be `Invoice` in `{NS_INVOICE}` or `CreditNote` in \
+                 `{NS_CREDIT_NOTE}`, found `{}`",
+                root.name
+            ),
+        })),
     }
-    Ok(root)
 }
 
 fn namespace_of(resolved: &ResolveResult<'_>) -> Option<String> {
@@ -229,6 +256,8 @@ fn single(error: ValidationError) -> ValidationReport {
 /// Walks the tree, collecting every structural problem instead of stopping.
 struct DocumentReader {
     report: ValidationReport,
+    /// Which document is being read; governs element names and reported paths.
+    kind: DocumentKind,
 }
 
 impl DocumentReader {
@@ -299,18 +328,23 @@ impl DocumentReader {
         }
     }
 
+    /// Prefixes a path with the document's root, e.g. `/CreditNote/ID`.
+    fn p(&self, rest: &str) -> String {
+        format!("{}{rest}", self.kind.path_prefix())
+    }
+
     fn invoice(&mut self, root: &Element) -> Option<ParsedInvoice> {
-        let document_id = self.text(root, "ID", "/Invoice/ID")?;
+        let document_id = self.text(root, "ID", &self.p("/ID"))?;
         let (series, number) = split_document_id(&document_id);
 
-        let declared_cufe = self.text(root, "UUID", "/Invoice/UUID")?;
+        let declared_cufe = self.text(root, "UUID", &self.p("/UUID"))?;
         let issue_date = self.date(root)?;
         let (issue_time, issue_offset) = self.time(root)?;
         let environment = self.environment(root)?;
         let currency = self.text(
             root,
             "DocumentCurrencyCode",
-            "/Invoice/DocumentCurrencyCode",
+            &self.p("/DocumentCurrencyCode"),
         )?;
         let notes = root
             .children_named("Note")
@@ -322,9 +356,9 @@ impl DocumentReader {
         let payment_means = self.payment_means(root)?;
         let lines = self.lines(root)?;
 
-        let totals_element =
-            self.child(root, "LegalMonetaryTotal", "/Invoice/LegalMonetaryTotal")?;
-        let base = "/Invoice/LegalMonetaryTotal";
+        let legal_monetary_total_path = self.p("/LegalMonetaryTotal");
+        let totals_element = self.child(root, "LegalMonetaryTotal", &legal_monetary_total_path)?;
+        let base = legal_monetary_total_path.as_str();
         let declared_line_extension_amount = self.declared_amount(
             totals_element,
             "LineExtensionAmount",
@@ -374,20 +408,22 @@ impl DocumentReader {
     }
 
     fn date(&mut self, root: &Element) -> Option<Date> {
-        const PATH: &str = "/Invoice/IssueDate";
-        let raw = self.text(root, "IssueDate", PATH)?;
+        let path = self.p("/IssueDate");
+        let path = path.as_str();
+        let raw = self.text(root, "IssueDate", path)?;
         match Date::parse(&raw, DATE_FORMAT) {
             Ok(date) => Some(date),
             Err(e) => {
-                self.missing(PATH, format!("issue date `{raw}` cannot be read: {e}"));
+                self.missing(path, format!("issue date `{raw}` cannot be read: {e}"));
                 None
             }
         }
     }
 
     fn time(&mut self, root: &Element) -> Option<(Time, UtcOffset)> {
-        const PATH: &str = "/Invoice/IssueTime";
-        let raw = self.text(root, "IssueTime", PATH)?;
+        let path = self.p("/IssueTime");
+        let path = path.as_str();
+        let raw = self.text(root, "IssueTime", path)?;
         let mut parsed = Parsed::new();
         let readable = parsed
             .parse_items(raw.as_bytes(), TIME_FORMAT)
@@ -400,19 +436,20 @@ impl DocumentReader {
             None
         };
         if value.is_none() {
-            self.missing(PATH, format!("issue time `{raw}` is not `HH:MM:SS+-HH:MM`"));
+            self.missing(path, format!("issue time `{raw}` is not `HH:MM:SS+-HH:MM`"));
         }
         value
     }
 
     fn environment(&mut self, root: &Element) -> Option<Environment> {
-        const PATH: &str = "/Invoice/ProfileExecutionID";
-        let raw = self.text(root, "ProfileExecutionID", PATH)?;
+        let path = self.p("/ProfileExecutionID");
+        let path = path.as_str();
+        let raw = self.text(root, "ProfileExecutionID", path)?;
         match Environment::from_code(&raw) {
             Some(environment) => Some(environment),
             None => {
                 self.missing(
-                    PATH,
+                    path,
                     format!("`{raw}` is not a DIAN ProfileExecutionID (`1` or `2`)"),
                 );
                 None
@@ -421,7 +458,7 @@ impl DocumentReader {
     }
 
     fn party(&mut self, root: &Element, element: &str) -> Option<Party> {
-        let base = format!("/Invoice/{element}");
+        let base = self.p(&format!("/{element}"));
         let block = self.child(root, element, &base)?;
         let party = self.child(block, "Party", &format!("{base}/Party"))?;
         let party_path = format!("{base}/Party");
@@ -529,13 +566,14 @@ impl DocumentReader {
     }
 
     fn payment_means(&mut self, root: &Element) -> Option<PaymentMeans> {
-        const BASE: &str = "/Invoice/PaymentMeans";
-        let element = self.child(root, "PaymentMeans", BASE)?;
-        let code = self.text(element, "ID", &format!("{BASE}/ID"))?;
+        let base_owned = self.p("/PaymentMeans");
+        let base = base_owned.as_str();
+        let element = self.child(root, "PaymentMeans", base)?;
+        let code = self.text(element, "ID", &format!("{base}/ID"))?;
         let method_code = self.text(
             element,
             "PaymentMeansCode",
-            &format!("{BASE}/PaymentMeansCode"),
+            &format!("{base}/PaymentMeansCode"),
         )?;
         let due_date = match element.child("PaymentDueDate") {
             None => None,
@@ -543,7 +581,7 @@ impl DocumentReader {
                 Ok(date) => Some(date),
                 Err(e) => {
                     self.missing(
-                        &format!("{BASE}/PaymentDueDate"),
+                        &format!("{base}/PaymentDueDate"),
                         format!("due date `{}` cannot be read: {e}", raw.text),
                     );
                     return None;
@@ -562,13 +600,14 @@ impl DocumentReader {
         let Some(tax_total) = root.child("TaxTotal") else {
             return Some((Money::ZERO.to_string(), Vec::new()));
         };
-        const BASE: &str = "/Invoice/TaxTotal";
+        let base_owned = self.p("/TaxTotal");
+        let base = base_owned.as_str();
         let declared =
-            self.declared_amount(tax_total, "TaxAmount", &format!("{BASE}/TaxAmount"))?;
+            self.declared_amount(tax_total, "TaxAmount", &format!("{base}/TaxAmount"))?;
 
         let mut subtotals = Vec::new();
         for (index, element) in tax_total.children_named("TaxSubtotal").enumerate() {
-            let base = format!("{BASE}/TaxSubtotal[{}]", index + 1);
+            let base = format!("{base}/TaxSubtotal[{}]", index + 1);
             let taxable_amount =
                 self.money(element, "TaxableAmount", &format!("{base}/TaxableAmount"))?;
             let tax_amount = self.money(element, "TaxAmount", &format!("{base}/TaxAmount"))?;
@@ -595,7 +634,7 @@ impl DocumentReader {
     }
 
     fn lines(&mut self, root: &Element) -> Option<Vec<InvoiceLine>> {
-        let elements: Vec<&Element> = root.children_named("InvoiceLine").collect();
+        let elements: Vec<&Element> = root.children_named(self.kind.line_element()).collect();
         let mut lines = Vec::with_capacity(elements.len());
         for (index, element) in elements.into_iter().enumerate() {
             lines.push(self.line(element, index + 1)?);
@@ -604,18 +643,18 @@ impl DocumentReader {
     }
 
     fn line(&mut self, element: &Element, number: usize) -> Option<InvoiceLine> {
-        let base = format!("/Invoice/InvoiceLine[{number}]");
+        let base = self.p(&format!("/{}[{number}]", self.kind.line_element()));
 
         let quantity_element = self.child(
             element,
-            "InvoicedQuantity",
-            &format!("{base}/InvoicedQuantity"),
+            self.kind.quantity_element(),
+            &format!("{base}/{}", self.kind.quantity_element()),
         )?;
         let quantity = match Quantity::parse(&quantity_element.text) {
             Ok(quantity) => quantity,
             Err(e) => {
                 self.report.push(ValidationError {
-                    path: format!("{base}/InvoicedQuantity"),
+                    path: format!("{base}/{}", self.kind.quantity_element()),
                     code: ValidationCode::UnreadableAmount,
                     message: format!(
                         "quantity `{}` is not an exact decimal: {e}",
@@ -629,7 +668,7 @@ impl DocumentReader {
             Some(unit_code) => unit_code.to_owned(),
             None => {
                 self.missing(
-                    &format!("{base}/InvoicedQuantity@unitCode"),
+                    &format!("{base}/{}@unitCode", self.kind.quantity_element()),
                     "attribute `unitCode` is missing".to_owned(),
                 );
                 return None;
