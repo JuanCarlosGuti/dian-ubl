@@ -584,3 +584,53 @@ Esto **no existe** en la v1 y no se finge que exista:
 ## Licencia
 
 MIT o Apache-2.0, a eleccion de quien lo use.
+
+## Servicio HTTP
+
+`ADR-009` decide que los consumidores del ecosistema hablen con `dian-ubl` por
+HTTP y no por FFI. Ese servicio vive detrás de una feature, para que quien solo
+quiera la librería o el CLI no tenga que compilar un runtime asíncrono:
+
+```bash
+cargo run --features http-server --bin dian-ubl-http
+```
+
+Configuración, solo por entorno:
+
+| Variable | Por defecto | Para qué |
+|---|---|---|
+| `DIAN_UBL_HTTP_ADDR` | `127.0.0.1:8088` | Dirección de escucha. Loopback a propósito: exponerlo tiene que ser un acto deliberado |
+| `DIAN_TECHNICAL_KEY` | — | Clave técnica DIAN. Sin ella el CUFE solo se revisa de forma, y `GET /salud` lo declara |
+| `DIAN_UBL_HTTP_BODY_LIMIT` | `16777216` | Máximo del cuerpo, en bytes |
+
+### Rutas
+
+```
+POST /validar-factura            { "xml": "<Invoice>…</Invoice>" }
+  → 200 { "esValido": bool, "errores": [{"codigo","mensaje","ruta"}], "cufe": string|null }
+
+GET  /nit/{numero}/digito-verificacion
+  → 200 { "numero", "digitoVerificacion", "nitCompleto" }
+
+GET  /salud
+  → 200 { "estado", "version", "verificaCufe", "moneda" }
+```
+
+Los nombres de campo son los que ya asumían los dos consumidores escritos antes
+de que este servicio existiera —`ValidadorEstructuralPort` en el núcleo NestJS y
+`ClienteDianUbl` en el revisor Java—, no los de la librería. El servicio se
+adapta a ellos, no al revés.
+
+### Qué es un error y qué no
+
+Un documento que falla la validación responde **200** con `esValido: false` y la
+lista de hallazgos. `application/problem+json` (RFC 9457) se reserva para fallas
+de la *petición*: cuerpo mal formado, cuerpo sobre el límite, ruta desconocida.
+Mezclar las dos obligaría a los consumidores a tratar un resultado normal como
+una excepción de transporte.
+
+### Límite conocido: notas crédito
+
+La v1 solo lee `Invoice`. Una `CreditNote` responde `esValido: false` con
+`E-XML-003`. Está fijado por un test (`tests/http.rs`) para que el día que se
+agregue soporte, el cambio de contrato sea consciente y no silencioso.

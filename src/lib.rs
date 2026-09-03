@@ -12,6 +12,8 @@
 #![warn(missing_debug_implementations)]
 
 pub mod cufe;
+#[cfg(feature = "http-server")]
+pub mod http;
 pub mod input;
 pub mod model;
 pub mod money;
